@@ -1,0 +1,165 @@
+version: '3'
+
+# Labkit lifecycle tasks. Invoked from the repository root as
+# `task labkit:<name>` via the include in the root Taskfile, or directly with
+# `task --taskfile tools/labkit/Taskfile.yml <name>`. TOOLKIT_DIR is this
+# toolkit directory and LABKIT_ROOT is the repository root computed from it,
+# so the file is self-contained.
+
+silent: true
+
+vars:
+  TOOLKIT_DIR: '{{.TASKFILE_DIR}}'
+  LABKIT_ROOT: '{{.TOOLKIT_DIR | dir | dir}}'
+  OUT: '{{.TOOLKIT_DIR}}/out'
+
+tasks:
+  build:
+    desc: Build the Labkit AppImage into tools/labkit/out
+    dir: '{{.LABKIT_ROOT}}'
+    cmds:
+      - |
+        set -eu
+        export SOPS_DISABLE_VERSION_CHECK=1
+
+        TOOLKIT="{{.TOOLKIT_DIR}}"
+        OUT="{{.OUT}}"
+        mkdir -p "$OUT"
+        STAGING=$(mktemp -d "$OUT/.labkit-stage.XXXXXX")
+        cleanup() {
+            rm -rf "$STAGING"
+        }
+        trap cleanup EXIT
+
+        echo "==> building the AppImage in Docker"
+        docker build --platform linux/amd64 -f "$TOOLKIT/Dockerfile" --iidfile "$STAGING/image-id" "$TOOLKIT"
+
+        echo "==> exporting the finished image"
+        container=$(docker create "$(cat "$STAGING/image-id")")
+        cleanup_container() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+        trap 'cleanup_container; cleanup' EXIT
+        docker cp "$container:/build/out/labkit" "$STAGING/labkit"
+        docker rm "$container" >/dev/null
+        trap cleanup EXIT
+
+        chmod 0755 "$STAGING/labkit"
+        echo "==> smoke-testing the staged image"
+        mkdir "$STAGING/tmp"
+        for tool in sops age age-keygen uv; do
+            if ! TMPDIR="$STAGING/tmp" "$STAGING/labkit" --appimage-extract-and-run "$tool" --version >/dev/null; then
+                echo "labkit: $tool failed the staged smoke test" >&2
+                exit 1
+            fi
+        done
+
+        mv -fT "$STAGING/labkit" "$OUT/labkit"
+        echo "==> built $OUT/labkit"
+
+  test:
+    desc: Run launcher, lock and end-to-end tests against the built image
+    dir: '{{.LABKIT_ROOT}}'
+    cmds:
+      - cargo test --locked --manifest-path "{{.TOOLKIT_DIR}}/Cargo.toml"
+      - python3 -m unittest discover -s "{{.TOOLKIT_DIR}}/tests" -p "test_*.py"
+      - task: e2e
+
+  e2e:
+    desc: Run end-to-end tests against the built image
+    dir: '{{.LABKIT_ROOT}}'
+    cmds:
+      - |
+        set -eu
+        export SOPS_DISABLE_VERSION_CHECK=1
+
+        ROOT="{{.LABKIT_ROOT}}"
+        LABKIT="{{.OUT}}/labkit"
+        TOOLKIT="{{.TOOLKIT_DIR}}"
+        TMP=${TMPDIR:-/tmp}
+
+        [ -x "$LABKIT" ] || {
+            echo "labkit: $LABKIT is not built; run 'task labkit:build' first" >&2
+            exit 1
+        }
+
+        run() {
+            TMPDIR="$TMP" "$LABKIT" --appimage-extract-and-run "$@"
+        }
+        work=$(mktemp -d "$TMP/labkit-test.XXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        cd "$ROOT"
+
+        # Every bundled tool name and its pinned version, derived from the lock.
+        versions=$(python3 - "$TOOLKIT/build.py" "$TOOLKIT/tools.lock.yaml" <<'PY'
+        import importlib.util
+        import sys
+        from pathlib import Path
+
+        spec = importlib.util.spec_from_file_location("labkit_build", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        lock = module.load_lock(Path(sys.argv[2]))
+        for name, entry in lock["tools"].items():
+            if entry["kind"] == "binary":
+                print(entry.get("binary", name), entry["version"])
+            else:
+                for tool in entry["members"]:
+                    print(tool, entry["version"])
+        PY
+        )
+
+        version_file="$work/versions"
+        printf '%s\n' "$versions" > "$version_file"
+        while read -r tool version; do
+            [ -n "$tool" ] || continue
+
+            if ! run "$tool" --version >"$work/version.out"; then
+                echo "labkit: $tool --version failed" >&2
+                exit 1
+            fi
+            read -r line < "$work/version.out" || line=""
+            case " $line " in
+                *" $version "*|*" v$version "*) ;;
+                *)
+                    echo "labkit: $tool reported '$line' (expected $version)" >&2
+                    exit 1
+                    ;;
+            esac
+            echo "ok: $tool $version"
+        done < "$version_file"
+
+        code=0
+        run uv --definitely-invalid-option >"$work/out" 2>"$work/err" || code=$?
+        if [ "$code" -ne 2 ] || ! grep -q -- '--definitely-invalid-option' "$work/err"; then
+            echo "labkit: unexpected uv argument error (exit $code)" >&2
+            exit 1
+        fi
+        echo "ok: uv invalid-option diagnostic and exit code"
+
+        # Piped round trip through the bundled age with a disposable identity
+        # and a relative recipient path containing spaces.
+        age_dir="$work/age dir"
+        mkdir -p "$age_dir/recipient folder"
+        cd "$age_dir"
+        run age-keygen -o identity.txt 2>/dev/null
+        recipient=$(run age-keygen -y identity.txt)
+        printf '%s\n' "$recipient" > "recipient folder/recipient file.txt"
+        printf 'top secret payload\n' > plaintext.txt
+
+        cat plaintext.txt | run age --encrypt -R "recipient folder/recipient file.txt" \
+            > ciphertext.age
+        run age --decrypt -i identity.txt ciphertext.age > roundtrip.txt
+
+        if ! cmp -s plaintext.txt roundtrip.txt; then
+            echo "labkit: age round trip with a spaced relative recipient path failed" >&2
+            exit 1
+        fi
+        echo "ok: piped age round trip with a spaced relative recipient path"
+        cd "$ROOT"
+
+        echo "labkit: all end-to-end tests passed"
+
+  clean:
+    desc: Remove the built Labkit AppImage
+    dir: '{{.LABKIT_ROOT}}'
+    cmds:
+      - rm -f "{{.OUT}}/labkit"

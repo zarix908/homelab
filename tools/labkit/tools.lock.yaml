@@ -1,0 +1,63 @@
+# Pinned inputs for the Labkit AppImage.
+#
+# Every URL below is downloaded and checked against its committed SHA-256
+# digest before the artifact is unpacked, executed or copied into the bundle.
+# A mismatch names the artifact and aborts the build without touching a
+# previously built image.
+#
+# The Docker base images are pinned by digest in tools/labkit/Dockerfile.
+# Update procedure: bump a version and URL together, replace its sha256 with
+# the value produced by `sha256sum`, then run `task labkit:build` and
+# `task labkit:test`.
+
+tools:
+  sops:
+    version: "3.13.3"
+    url: https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
+    sha256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
+    kind: binary
+    binary: sops
+  age:
+    version: "1.4.0"
+    url: https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+    sha256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+    kind: tar.gz
+    members:
+      age: age/age
+      age-keygen: age/age-keygen
+    license_members:
+      age-LICENSE: age/LICENSE
+  uv:
+    version: "0.14.0"
+    url: https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-musl.tar.gz
+    sha256: faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08
+    kind: tar.gz
+    members:
+      uv: uv-x86_64-unknown-linux-musl/uv
+
+packaging:
+  appimagetool:
+    version: "1.9.1"
+    url: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+    sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+    kind: appimage
+  # Official Type 2 runtime, pinned alongside appimagetool.
+  runtime:
+    version: "20251108"
+    url: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+    sha256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+    kind: binary
+
+licenses:
+  sops:
+    url: https://raw.githubusercontent.com/getsops/sops/v3.13.3/LICENSE
+    sha256: 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
+    dest: sops-LICENSE
+  uv-apache:
+    url: https://raw.githubusercontent.com/astral-sh/uv/0.14.0/LICENSE-APACHE
+    sha256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+    dest: uv-LICENSE-APACHE
+  uv-mit:
+    url: https://raw.githubusercontent.com/astral-sh/uv/0.14.0/LICENSE-MIT
+    sha256: 1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3
+    dest: uv-LICENSE-MIT

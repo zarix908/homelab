@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Labkit
+Comment=Portable workstation toolkit
+Exec=labkit
+Icon=labkit
+Terminal=true
+Categories=Utility;

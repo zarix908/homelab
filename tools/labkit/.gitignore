@@ -1,0 +1,8 @@
+target/
+
+__pycache__/
+*.pyc
+
+AppDir/
+out/
+*.AppImage

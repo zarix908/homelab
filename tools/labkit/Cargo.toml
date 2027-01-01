@@ -1,0 +1,21 @@
+[package]
+name = "labkit"
+version = "0.1.0"
+edition = "2021"
+description = "Portable workstation toolkit launcher (AppImage AppRun)"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "labkit"
+path = "src/main.rs"
+
+# Keep the launcher dependency-free so the musl AppRun stays small and
+# reproducible. Tests are standard-library only as well.
+[dependencies]
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

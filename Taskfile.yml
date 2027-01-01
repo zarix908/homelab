@@ -1,0 +1,12 @@
+version: '3'
+
+# Labkit lives under tools/labkit/. Included tasks run with the repository
+# root as their working directory.
+includes:
+  labkit: ./tools/labkit/Taskfile.yml
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
